@@ -22,6 +22,7 @@ PlasmoidItem {
 
     property bool paletteOpen: false
     property int doneCount: 0
+    property int taskRevision: 0
     property int saveSeq: 0
     property int readSeq: 0
     property int saveEpoch: 0
@@ -68,6 +69,8 @@ PlasmoidItem {
             if (tasksModel.get(i).done) count++
         }
         root.doneCount = count
+        // ListModel.get() does not notify bindings when a neighboring row changes.
+        root.taskRevision += 1
     }
 
     function addTask(rawText) {
@@ -795,9 +798,9 @@ PlasmoidItem {
 
                         readonly property bool isFirst: index === 0
                         readonly property bool isLast: index === tasksModel.count - 1
-                        readonly property bool prevDone: (root.doneCount >= 0 && tasksModel.count > 0 && index > 0)
+                        readonly property bool prevDone: (root.taskRevision >= 0 && tasksModel.count > 0 && index > 0)
                             ? Boolean(tasksModel.get(index - 1).done) : false
-                        readonly property bool nextDone: (root.doneCount >= 0 && index >= 0 && index < tasksModel.count - 1)
+                        readonly property bool nextDone: (root.taskRevision >= 0 && index >= 0 && index < tasksModel.count - 1)
                             ? Boolean(tasksModel.get(index + 1).done) : false
 
                         // M3 Expressive segmented corners: outer 20px (at list ends or adjacent to checked pill), inner 4px; morphs to uniform 16px when checked
