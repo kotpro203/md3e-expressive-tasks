@@ -271,7 +271,7 @@ PlasmoidItem {
             ? "[ -d \"$d\" ] || exit 3; "
             : "(mkdir -p \"$d\" || exit 2) && "
         const cmd = "d=\"$HOME/.local/share/m3-expressive-tasks\"; f=\"$d/tasks.json\"; "
-            + prep + "{ [ -e \"$f\" ] || [ -L \"$f\" ] || exit 0; cat \"$f\"; } #r-"
+            + prep + "{ [ -e \"$f\" ] || [ -L \"$f\" ] || exit 4; cat \"$f\"; } #r-"
             + root.instanceTag + "-" + root.readSeq
         root.activeWatchCmd = cmd
         watchWatchdog.restart()
@@ -368,6 +368,8 @@ PlasmoidItem {
             root.activeWatchCmd = ""
             const exitCode = data["exit code"]
             const dirMissing = exitCode === 3
+            // An absent file means an empty checklist; an existing zero-byte file is damaged.
+            const fileMissing = exitCode === 4
             const readOk = exitCode === 0 || exitCode === undefined
             root.watchInFlight = false
             root.loaded = true
@@ -378,7 +380,7 @@ PlasmoidItem {
                 if (root.pollEpoch === root.saveEpoch && !root.saveInFlight && !root.saveQueued) {
                     root.applyJson("")
                 }
-            } else if (!readOk) {
+            } else if (!readOk && !fileMissing) {
                 if (exitCode !== 2) root.dirReady = true
                 const errText = (data["stderr"] && data["stderr"].trim().length > 0)
                     ? data["stderr"].trim()
@@ -398,7 +400,7 @@ PlasmoidItem {
                 root.lastReadError = ""
                 root.revertPending = false
                 if (root.pollEpoch === root.saveEpoch && !root.saveInFlight && !root.saveQueued) {
-                    const raw = (data["stdout"] || "").trim()
+                    const raw = fileMissing ? "" : (data["stdout"] || " ")
                     root.applyJson(raw)
                 }
             }
