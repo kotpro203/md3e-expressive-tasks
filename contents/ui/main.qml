@@ -41,6 +41,9 @@ PlasmoidItem {
     property bool revertPending: false
     property bool dirRecreated: false
     property string lastReadError: ""
+    property var edits: []
+    property int savingCount: 0
+    property int nextTask: 0
     property var saveChunks: []
     property int saveChunkIdx: 0
     property string activeSaveCmd: ""
@@ -76,7 +79,9 @@ PlasmoidItem {
     function addTask(rawText) {
         const text = rawText.replace(/[\r\n]+/g, " ").trim()
         if (!text.length) return false
-        tasksModel.append({ text: text, done: false })
+        const key = root.instanceTag + "-" + Date.now() + "-" + (++root.nextTask)
+        tasksModel.append({ taskId: key, text: text, done: false })
+        root.edits.push({ op: "add", taskId: key, text: text })
         recalcDone()
         saveState()
         return true
@@ -84,19 +89,23 @@ PlasmoidItem {
 
     function toggleTask(idx) {
         if (idx < 0 || idx >= tasksModel.count) return
-        tasksModel.setProperty(idx, "done", !tasksModel.get(idx).done)
+        const row = tasksModel.get(idx)
+        root.edits.push({ op: "set", taskId: row.taskId, done: !row.done })
+        tasksModel.setProperty(idx, "done", !row.done)
         recalcDone()
         saveState()
     }
 
     function removeTask(idx) {
         if (idx < 0 || idx >= tasksModel.count) return
+        root.edits.push({ op: "remove", taskId: tasksModel.get(idx).taskId })
         tasksModel.remove(idx)
         recalcDone()
         saveState()
     }
 
     function selectHue(hue) {
+        root.edits.push({ op: "hue", value: hue })
         m3.seedHue = hue
         saveState()
     }
@@ -128,6 +137,7 @@ PlasmoidItem {
         for (let i = 0; i < minLen; i++) {
             const cur = tasksModel.get(i)
             const next = list[i]
+            if (cur.taskId !== next.taskId) tasksModel.setProperty(i, "taskId", next.taskId)
             if (cur.text !== next.text) tasksModel.setProperty(i, "text", next.text)
             if (cur.done !== next.done) tasksModel.setProperty(i, "done", next.done)
         }
@@ -135,7 +145,7 @@ PlasmoidItem {
             tasksModel.remove(tasksModel.count - 1)
         }
         for (let i = minLen; i < list.length; i++) {
-            tasksModel.append({ text: list[i].text, done: list[i].done })
+            tasksModel.append(list[i])
         }
         root.recalcDone()
     }
@@ -165,7 +175,7 @@ PlasmoidItem {
             for (let i = 0; i < parsed.tasks.length; i++) {
                 const t = parsed.tasks[i]
                 if (t && typeof t.text === "string" && t.text.trim().length > 0) {
-                    clean.push({ text: t.text, done: Boolean(t.done) })
+                    clean.push({ taskId: t.taskId || ("legacy-" + i), text: t.text, done: Boolean(t.done) })
                 }
             }
             applyTasks(clean)
@@ -211,15 +221,13 @@ PlasmoidItem {
             root.saveQueued = true
             return
         }
-        const items = []
-        for (let i = 0; i < tasksModel.count; i++) {
-            const it = tasksModel.get(i)
-            items.push({ text: String(it.text), done: Boolean(it.done) })
-        }
-        const payload = escapeLoneSurrogates(JSON.stringify({ seedHue: m3.seedHue, tasks: items }, null, 2))
+        root.savingCount = root.edits.length
+        const payload = JSON.stringify({
+            edits: root.edits, recover: root.fileCorrupt,
+            fallback: root.fileCorrupt && root.lastGoodJson ? JSON.parse(root.lastGoodJson) : { tasks: [] }
+        })
         root.saveEpoch += 1
-        root.hasSynced = true
-        root.lastSyncedJson = payload
+        root.hasSynced = false
         const b64 = toUtf8Base64(payload)
         // Chunk base64 to <= 64 KiB (multiple of 4) so sh -c never hits Linux MAX_ARG_STRLEN (128 KiB).
         const chunkSize = 65536
@@ -247,13 +255,14 @@ PlasmoidItem {
             + "t=\"$d/tasks." + root.instanceTag + ".tmp\"; "
         const prep = isFirst ? "mk=0; [ -d \"$od\" ] || mk=1; mkdir -p -- \"$d\" && { [ \"$mk\" -eq 0 ] || echo RECREATED; } && " : ""
         const guard = isLast ? "if [ -d \"$f\" ]; then echo 'tasks.json is a directory' >&2; exit 1; fi; if [ -e \"$f\" ] && [ ! -r \"$f\" ]; then echo 'tasks.json is not readable' >&2; exit 1; fi; " : ""
-        const backup = (isLast && root.fileCorrupt) ? "([ ! -e \"$f\" ] || cp -f -- \"$f\" \"$f.bak\") && " : ""
+        const helper = decodeURIComponent(Qt.resolvedUrl("save_tasks.py").toString().replace(/^file:\/\//, ""))
+        const script = "'" + helper.replace(/'/g, "'\\''") + "'"
         const redir = isFirst ? "> \"$t\"" : ">> \"$t\""
         const nudge = isLast ? " && { [ \"$sl\" -eq 0 ] || { s=\"$od/.sync." + root.instanceTag + "\"; (: > \"$s\" && rm -f -- \"$s\") 2>/dev/null || true; }; }" : ""
-        const finalize = isLast ? " && mv -fT -- \"$t\" \"$f\"" + nudge : ""
+        const finalize = isLast ? " && python3 " + script + " \"$f\" \"$t\" && rm -f -- \"$t\"" + nudge : ""
         // Unique trailing comment ensures Plasma5Support executes consecutive rapid saves.
-        const cmd = resolve + prep
-            + "(" + guard + backup + "printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f -- \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
+        const cmd = "umask 077; " + resolve + prep
+            + "(" + guard + "printf %s '" + chunk + "' | base64 -d " + redir + finalize + ") || { rm -f -- \"$t\"; exit 1; } #save-" + root.instanceTag + "-" + root.saveSeq
         root.activeSaveCmd = cmd
         saveWatchdog.restart()
         saveSource.connectSource(cmd)
@@ -325,6 +334,7 @@ PlasmoidItem {
             console.warn("M3 Expressive Tasks: save timed out, resetting save queue")
             root.hasSynced = false
             root.lastSyncedJson = ""
+            root.edits.splice(0, root.savingCount)
             root.revertPending = true
             root.dirRecreated = false
             root.saveChunks = []
@@ -431,6 +441,7 @@ PlasmoidItem {
                 console.warn("M3 Expressive Tasks save error:", data["stderr"] || ("exit code " + data["exit code"]))
                 root.hasSynced = false
                 root.lastSyncedJson = ""
+                root.edits.splice(0, root.savingCount)
                 root.revertPending = true
                 root.dirRecreated = false
                 root.saveChunks = []
@@ -459,7 +470,8 @@ PlasmoidItem {
                 return
             }
             root.fileCorrupt = false
-            root.lastGoodJson = root.lastSyncedJson
+            root.edits.splice(0, root.savingCount)
+            root.hasSynced = false
             root.revertPending = false
             const recreated = root.dirRecreated
             root.dirRecreated = false
