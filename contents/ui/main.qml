@@ -843,15 +843,23 @@ PlasmoidItem {
                         Keys.onEnterPressed: function(event) { root.toggleTask(card.index); event.accepted = true }
                         Keys.onDeletePressed: function(event) { fullRep.removeTaskWithFocus(card.index, false); event.accepted = true }
 
-                        topLeftRadius: targetTopRadius
-                        topRightRadius: targetTopRadius
-                        bottomLeftRadius: targetBottomRadius
-                        bottomRightRadius: targetBottomRadius
+                        // Animate through our own properties so Qt 6.6 does not try to
+                        // resolve Rectangle's Qt 6.7+ corner properties at load time.
+                        property real animatedTopRadius: targetTopRadius
+                        property real animatedBottomRadius: targetBottomRadius
+                        radius: (animatedTopRadius + animatedBottomRadius) / 2
 
-                        Behavior on topLeftRadius { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
-                        Behavior on topRightRadius { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
-                        Behavior on bottomLeftRadius { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
-                        Behavior on bottomRightRadius { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
+                        Behavior on animatedTopRadius { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
+                        Behavior on animatedBottomRadius { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
+
+                        Component.onCompleted: {
+                            if ("topLeftRadius" in card) {
+                                card["topLeftRadius"] = Qt.binding(function() { return card.animatedTopRadius })
+                                card["topRightRadius"] = Qt.binding(function() { return card.animatedTopRadius })
+                                card["bottomLeftRadius"] = Qt.binding(function() { return card.animatedBottomRadius })
+                                card["bottomRightRadius"] = Qt.binding(function() { return card.animatedBottomRadius })
+                            }
+                        }
                         Behavior on color { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
                         MouseArea {
