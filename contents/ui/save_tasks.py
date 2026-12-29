@@ -7,6 +7,22 @@ import tempfile
 import sys
 
 
+def validated_rows(state):
+    if not isinstance(state, dict) or not isinstance(state.get("tasks"), list):
+        raise ValueError("Invalid checklist")
+    rows = {}
+    for i, row in enumerate(state["tasks"]):
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            raise ValueError("Invalid task")
+        key = row.get("taskId")
+        if key is None or key == "":
+            key = f"legacy-{i}"
+        if not isinstance(key, str) or key in rows:
+            raise ValueError("Invalid task ID")
+        rows[key] = dict(row, taskId=key)
+    return rows
+
+
 def update(target, request):
     with target.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -16,25 +32,16 @@ def update(target, request):
             raw = None
         try:
             state = json.loads(raw) if raw is not None else {"tasks": []}
-            if not isinstance(state, dict) or not isinstance(state.get("tasks"), list):
-                raise ValueError("Invalid checklist")
+            rows = validated_rows(state)
         except ValueError:
             if not request.get("recover"):
                 raise
+            state = request["fallback"]
+            rows = validated_rows(state)
+            # Do not replace the previous backup until recovery is possible.
             with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as backup:
                 backup.write(raw)
             os.replace(backup.name, str(target) + ".bak")
-            state = request["fallback"]
-
-        rows = {}
-        for i, row in enumerate(state["tasks"]):
-            if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-                raise ValueError("Invalid task")
-            key = row.get("taskId") or f"legacy-{i}"
-            if not isinstance(key, str) or key in rows:
-                raise ValueError("Invalid task ID")
-            row["taskId"] = key
-            rows[key] = row
 
         for edit in request["edits"]:
             key = edit.get("taskId")

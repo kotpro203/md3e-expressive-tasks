@@ -165,18 +165,29 @@ PlasmoidItem {
             if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.tasks)) {
                 throw new Error("invalid tasks.json schema")
             }
+            const clean = []
+            const seen = new Set()
+            for (let i = 0; i < parsed.tasks.length; i++) {
+                const t = parsed.tasks[i]
+                if (!t || typeof t.text !== "string") {
+                    throw new Error("invalid task")
+                }
+                const key = t.taskId === undefined || t.taskId === null || t.taskId === ""
+                    ? ("legacy-" + i) : t.taskId
+                if (typeof key !== "string" || seen.has(key)) {
+                    throw new Error("invalid task ID")
+                }
+                seen.add(key)
+                if (t.text.trim().length > 0) {
+                    clean.push({ taskId: key, text: t.text, done: Boolean(t.done) })
+                }
+            }
+            // Only a completely validated snapshot can be used as recovery data.
             root.lastSyncedJson = raw
             root.lastGoodJson = raw
             root.fileCorrupt = false
             if (typeof parsed.seedHue === "number" && isFinite(parsed.seedHue)) {
                 m3.seedHue = Math.max(0, Math.min(1, parsed.seedHue))
-            }
-            const clean = []
-            for (let i = 0; i < parsed.tasks.length; i++) {
-                const t = parsed.tasks[i]
-                if (t && typeof t.text === "string" && t.text.trim().length > 0) {
-                    clean.push({ taskId: t.taskId || ("legacy-" + i), text: t.text, done: Boolean(t.done) })
-                }
             }
             applyTasks(clean)
         } catch (e) {
